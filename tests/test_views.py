@@ -164,6 +164,83 @@ def test_profile_not_found_returns_404(client, app, logged_in_session):
 
 
 # ---------------------------------------------------------------------------
+# Internal links point at real routes
+# ---------------------------------------------------------------------------
+
+def _internal_links(html: str) -> set[str]:
+    import re
+
+    return {m for m in re.findall(r'(?:href|src|action)="(/[^"#?]*)', html)}
+
+
+def _assert_links_resolve(app, html: str) -> set[str]:
+    from werkzeug.exceptions import MethodNotAllowed, NotFound
+
+    adapter = app.url_map.bind("localhost")
+    links = _internal_links(html)
+    broken = []
+    for path in sorted(links):
+        try:
+            adapter.match(path, method="GET")
+        except NotFound:
+            broken.append(path)
+        except MethodNotAllowed:
+            pass
+    assert not broken, f"links to missing routes: {broken}"
+    return links
+
+
+def test_members_page_links_resolve(client, app, logged_in_session):
+    """The member list links each name to that member's profile page."""
+    from types import SimpleNamespace
+
+    cookie_val = _make_signed_cookie(app, logged_in_session)
+    db_user = MagicMock()
+    db_user.permanent_roles = ["Member"]
+    member = SimpleNamespace(
+        id=444555666,
+        name="someone",
+        discriminator="0",
+        member_number=7,
+        first_joined_at=None,
+        permanent_roles=["Member"],
+    )
+
+    client.set_cookie("nrweb_session", cookie_val)
+    with patch("nrweb.views.db_query") as mock_db:
+        mock_db.side_effect = [db_user, [member]]
+        resp = client.get("/members")
+
+    assert resp.status_code == 200
+    links = _assert_links_resolve(app, resp.get_data(as_text=True))
+    assert "/members/444555666" in links
+    assert "/myprofile" in links  # the logged-in "My Profile" menu item
+
+
+def test_myprofile_page_links_resolve(client, app, logged_in_session):
+    cookie_val = _make_signed_cookie(app, logged_in_session)
+    db_user = MagicMock()
+    db_user.permanent_roles = ["Member"]
+
+    client.set_cookie("nrweb_session", cookie_val)
+    with patch("nrweb.views.db_query", return_value=db_user), \
+         patch("nrweb.views.DiscordAPI") as MockAPI:
+        MockAPI.return_value.get_user.return_value = {"id": "111222333", "username": "testuser"}
+        resp = client.get("/myprofile")
+
+    assert resp.status_code == 200
+    _assert_links_resolve(app, resp.get_data(as_text=True))
+
+
+def test_public_pages_links_resolve(client, app):
+    for path in ("/home", "/rules", "/events"):
+        with patch("nrweb.views.db_query", return_value=(5, 3, 1)):
+            resp = client.get(path)
+        assert resp.status_code == 200, path
+        _assert_links_resolve(app, resp.get_data(as_text=True))
+
+
+# ---------------------------------------------------------------------------
 # Join form
 # ---------------------------------------------------------------------------
 
