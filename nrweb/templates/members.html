@@ -24,7 +24,7 @@
         <tr>
             <td>{{ member.member_number }}</td>
             <td>
-                <a href="/profile/{{ member.id }}">
+                <a href="{{ url_for('profile', userid=member.id) }}">
                     {{ member.name }}{% if member.discriminator and member.discriminator != '0' %}#{{ member.discriminator }}{% endif %}
                 </a>
             </td>
